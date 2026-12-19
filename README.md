@@ -36,7 +36,8 @@
 # Features 🌟
 
 - 🌍 Transcribe almost every language
-- 🔒 Ultimate privacy: fully offline transcription, no data ever leaves your device
+- 🔒 Offline transcription and [local punctuation for Chinese and English](docs/TRANSCRIPT-CLEANUP.md)
+- ✍️ Preview [AI cleanup](docs/TRANSCRIPT-CLEANUP.md#ai-cleanup) using your configured local or cloud provider
 - 🎨 User friendly design
 - 🎙️ Transcribe audio / video
 - 🎶 Option to transcribe audio from popular websites (YouTube, Vimeo, Facebook, Twitter and more!)

@@ -16,6 +16,7 @@ import type { LinesMode } from '~/lib/transcript-grouping'
 import type { TranscriptTab, TranscriptTextSize, TranscriptViewOptions } from '../hooks/use-transcript-view'
 import { useTranscriptExport } from '../hooks/use-transcript-export'
 import TranscriptExportDialog from './transcript-export-dialog'
+import TranscriptCleanup from './transcript-cleanup'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '~/components/ui/dropdown-menu'
 import { useSession } from '../session'
 
@@ -62,7 +63,9 @@ function ViewOptions({ options }: { options: TranscriptViewOptions }) {
 									onClick={() => options.setLines(lines.value)}
 									className={cn(
 										'flex-1 cursor-pointer rounded-full py-1 text-[12px] font-medium transition-colors duration-150',
-										options.lines === lines.value ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
+										options.lines === lines.value
+											? 'bg-background text-foreground shadow-sm'
+											: 'text-muted-foreground hover:text-foreground',
 									)}>
 									{lines.label()}
 								</button>
@@ -165,7 +168,7 @@ function SummaryMenu({ job, tab, setTab }: { job: Job | null; tab: TranscriptTab
 						<PopoverTrigger asChild>
 							<Button variant="ghost" size="sm" className="rounded-full px-3 text-[13px] font-medium" aria-label={actionLabel}>
 								{summarizing ? <Spinner className="h-3.5 w-3.5" /> : <NotebookPen className="h-3.5 w-3.5" />}
-								{actionLabel}
+								<span className="hidden @2xl:inline">{actionLabel}</span>
 							</Button>
 						</PopoverTrigger>
 					</TooltipTrigger>
@@ -299,7 +302,7 @@ export default function TranscriptToolbar({
 
 	return (
 		<>
-			<div className="sticky top-0 z-10 flex h-14 shrink-0 items-center gap-1 border-b border-border bg-background/85 px-4 backdrop-blur-md">
+			<div className="@container sticky top-0 z-10 flex min-h-14 shrink-0 items-center gap-1 border-b border-border bg-background/85 px-4 py-1 backdrop-blur-md">
 				<AnimatePresence initial={false} mode="wait">
 					{searching ? (
 						<motion.div
@@ -334,7 +337,7 @@ export default function TranscriptToolbar({
 							animate={{ opacity: 1, y: 0 }}
 							exit={{ opacity: 0, y: -4 }}
 							transition={{ duration: 0.15, ease: 'easeOut' }}
-							className="flex w-full items-center gap-1">
+							className="flex w-full flex-wrap items-center gap-1">
 							{queue.jobs.length > 1 ? (
 								/* A batch: the same word, with everything that writes files behind it. */
 								<DropdownMenu>
@@ -386,6 +389,10 @@ export default function TranscriptToolbar({
 								<Search className="h-3.5 w-3.5" />
 							</Button>
 
+							{job?.status === 'done' && hasText && tab === 'transcript' && (
+								<TranscriptCleanup key={job.id} job={job} connection={preference.ai.connection} onApply={queue.setSegments} />
+							)}
+
 							<SummaryMenu job={job} tab={tab} setTab={setTab} />
 
 							<ViewOptions options={options} />
@@ -401,9 +408,15 @@ export default function TranscriptToolbar({
 										{queue.isAborting ? m.aborting() : m.cancel()}
 									</Button>
 								)}
-								<Button variant="ghost" size="sm" onClick={startNew} className="rounded-full px-3 text-[13px] font-medium">
+								<Button
+									variant="ghost"
+									size="sm"
+									title={m.newSession()}
+									aria-label={m.newSession()}
+									onClick={startNew}
+									className="rounded-full px-3 text-[13px] font-medium">
 									<Plus className="h-3.5 w-3.5" />
-									{m.newSession()}
+									<span className="hidden @xl:inline">{m.newSession()}</span>
 								</Button>
 							</div>
 						</motion.div>

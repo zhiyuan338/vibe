@@ -2,9 +2,15 @@
 
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'sonner'
 import { reportEngineMissing } from '~/lib/engine'
+import { CONFIG_KEYS } from '~/lib/config-keys'
+import { deleteConfig, writeConfig } from '~/lib/config-store'
+import { punctuate } from '~/lib/punctuation'
+import { usePreferenceProvider } from '~/providers/preference'
+import * as store from '~/lib/transcripts-store'
+import * as exporter from '~/lib/auto-export'
 import { ErrorModalContext } from '~/providers/error-modal'
 import { reconcileProjectName, useTranscribeQueue } from './use-transcribe-queue'
 
@@ -41,7 +47,8 @@ vi.mock('@tauri-apps/api/event', () => ({
 	}),
 }))
 vi.mock('@tauri-apps/api/webviewWindow', () => ({ getCurrentWebviewWindow: () => ({ unminimize: vi.fn(), setFocus: vi.fn() }) }))
-vi.mock('sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn(), loading: vi.fn(), dismiss: vi.fn() } }))
+vi.mock('~/lib/punctuation', () => ({ punctuate: vi.fn() }))
 vi.mock('~/assets/success.mp3', () => ({ default: '' }))
 vi.mock('~/lib/analytics', () => ({
 	errorCode: vi.fn(),
@@ -67,6 +74,7 @@ vi.mock('~/providers/preference', () => {
 		modelMetadata: null,
 		modelOptions: { lang: 'en' },
 		autoExport: { enabled: false },
+		exportOptions: {},
 		saveTranscripts: false,
 		soundOnFinish: false,
 		focusOnFinish: false,
@@ -90,6 +98,105 @@ async function startOne() {
 }
 
 const deliver = (event: string, payload: unknown) => act(() => tauri.listeners.get(event)?.({ payload }))
+
+describe('local punctuation', () => {
+	afterEach(() => {
+		deleteConfig(CONFIG_KEYS.autoPunctuate)
+		vi.restoreAllMocks()
+		vi.mocked(punctuate).mockReset()
+	})
+
+	it('does not download or run a model until enabled', async () => {
+		const { result } = await startOne()
+		await act(async () => tauri.finishTranscribe?.({ segments: [segment('你好')] }))
+		expect(result.current.jobs[0].segments).toEqual([segment('你好')])
+		expect(punctuate).not.toHaveBeenCalled()
+	})
+
+	it('finishes, saves and auto-exports the same punctuated text', async () => {
+		writeConfig(CONFIG_KEYS.autoPunctuate, true)
+		const preference = usePreferenceProvider()
+		preference.autoExport.enabled = true
+		preference.saveTranscripts = true
+		const save = vi.spyOn(store, 'saveTranscript').mockResolvedValue(null)
+		const write = vi.spyOn(exporter, 'exportTranscript').mockResolvedValue({ status: 'exported', paths: [], formats: [], folder: '' })
+		const segments = [segment('你好，世界。')]
+		vi.mocked(punctuate).mockResolvedValue(segments)
+		try {
+			const { result } = await startOne()
+			await act(async () => tauri.finishTranscribe?.({ segments: [segment('你好世界')] }))
+			expect(result.current.jobs[0]).toMatchObject({ status: 'done', segments })
+			expect(save.mock.calls[0][0].segments).toEqual(segments)
+			expect(write.mock.calls[0][0].segments).toEqual(segments)
+		} finally {
+			preference.autoExport.enabled = false
+			preference.saveTranscripts = false
+		}
+	})
+
+	it('keeps the original on download or inference failure', async () => {
+		writeConfig(CONFIG_KEYS.autoPunctuate, true)
+		vi.mocked(punctuate).mockRejectedValue(new Error('offline'))
+		const { result } = await startOne()
+		await act(async () => tauri.finishTranscribe?.({ segments: [segment('你好')] }))
+		expect(result.current.jobs[0]).toMatchObject({ status: 'done', segments: [segment('你好')] })
+		expect(toast.warning).toHaveBeenCalledWith(expect.any(String), { description: 'offline' })
+	})
+
+	it('counts both audio and video exports even when the last write finishes after transcription', async () => {
+		tauri.transcribeCalls.length = 0
+		const preference = usePreferenceProvider()
+		preference.autoExport.enabled = true
+		const saved = { status: 'exported' as const, paths: [], formats: [], folder: '/out' }
+		let finish!: () => void
+		vi.spyOn(exporter, 'exportTranscript')
+			.mockResolvedValueOnce(saved)
+			.mockImplementationOnce(() => new Promise((resolve) => (finish = () => resolve(saved))))
+		try {
+			const { result } = renderHook(() => useTranscribeQueue())
+			act(() => result.current.enqueue(['a.wav', 'b.mp4'].map((name) => ({ name, path: '/media/' + name }))))
+			await waitFor(() => expect(tauri.transcribeCalls).toHaveLength(1))
+			await act(async () => tauri.finishTranscribe?.({ segments: [segment('one')] }))
+			await waitFor(() => expect(tauri.transcribeCalls).toHaveLength(2))
+			await act(async () => tauri.finishTranscribe?.({ segments: [segment('two')] }))
+			expect(result.current.batchSummary).toBeNull()
+			await act(async () => finish())
+			expect(result.current.batchSummary?.exported).toBe(2)
+		} finally {
+			preference.autoExport.enabled = false
+		}
+	})
+
+	it('persists a cleanup applied while the original video is still copying', async () => {
+		const preference = usePreferenceProvider()
+		preference.saveTranscripts = true
+		let finish!: (saved: store.SaveTranscriptResult) => void
+		vi.spyOn(store, 'saveTranscript').mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+		const write = vi.spyOn(store, 'updateTranscriptSegments').mockResolvedValue(true)
+		try {
+			const { result, jobId } = await startOne()
+			await act(async () => tauri.finishTranscribe?.({ segments: [segment('original')] }))
+			const cleaned = [segment('Cleaned.')]
+			act(() => result.current.setSegments(jobId, cleaned))
+			await act(async () => finish({ recordPath: '/record.json', mediaPath: '/media.wav' }))
+			expect(write).toHaveBeenCalledWith('/record.json', cleaned)
+		} finally {
+			preference.saveTranscripts = false
+		}
+	})
+
+	it('cancels pending inference without committing its late response', async () => {
+		writeConfig(CONFIG_KEYS.autoPunctuate, true)
+		const { result } = await startOne()
+		vi.mocked(punctuate).mockImplementation(async (_, signal) => {
+			result.current.cancelCurrent()
+			expect(signal?.aborted).toBe(true)
+			return [segment('late')]
+		})
+		await act(async () => tauri.finishTranscribe?.({ segments: [segment('original')] }))
+		expect(result.current.jobs[0].segments).toEqual([segment('original')])
+	})
+})
 
 describe('transcription identity', () => {
 	it('names each transcription and cancels only that one', async () => {

@@ -35,6 +35,32 @@ cargo build -p vibe-server --release
 
 The library workflow also builds a `windows-amd64-gnu` ggml bundle for compatibility (`VIBE_SERVER_WINDOWS_LIB_FLAVOR=gnu`), but release binaries use `windows-amd64-msvc`.
 
+### Optional NVIDIA CUDA bundle on Windows x64
+
+The default build still uses static libraries. For a CUDA build, keep the GGML core,
+CPU and CUDA backends from the same release. Mixing a separately built CUDA DLL
+with the static server can crash during the first encoder pass even if device
+enumeration and weight loading succeed.
+
+For GGML v0.22.0 the tested inputs are the Windows x64 CUDA 13.3 binaries from
+[llama.cpp b10620](https://github.com/ggml-org/llama.cpp/releases/tag/b10620)
+and the Windows x64 CUDA 13.5 runtime archive from
+[b13494](https://github.com/ggml-org/llama.cpp/releases/tag/b13494).
+Verify the archive digests against the release assets and extract them into
+separate folders. Use PowerShell 7 in an x64 MSVC developer environment with
+Rust and libclang available. Run from `server/` with a short speech sample.
+
+```powershell
+./tools/build-cuda.ps1 -GgmlDir C:\deps\b10620 -CudaRuntimeDir C:\deps\cudart -Ffmpeg C:\deps\ffmpeg.exe
+./tools/test-cuda.ps1 -Model C:\models\whisper-large-v3-turbo.bin -Audio C:\samples\speech.wav
+```
+
+The script generates MSVC import libraries, sets `VIBE_GGML_IMPORT_DIR` for
+the Cargo build, then restores the previous environment. Keep the files in
+`target/windows-cuda/` together. The smoke test checks device discovery,
+one-time plugin loading and completed Whisper inference on CUDA0 and CPU.
+Run a local LLM server in its own directory with its own matching GGML DLLs.
+
 ### Three CPU backends on x86_64
 
 AVX2 is compiled into every ggml CPU kernel, so one build cannot serve a CPU without it. On x86_64 the bundle carries the CPU backend three times, `ggml-cpu-hsw` (AVX2, FMA, BMI2), `ggml-cpu-x64` (AVX baseline) and `ggml-cpu-sse` (SSE4.2, for CPUs with no AVX such as Atom-class Pentiums and Celerons), with every symbol suffixed so all three link into the one binary. `ggml-rs-sys` defines `ggml_backend_cpu_reg` in Rust and forwards to the build the CPU can run. The suffixing needs `nm` and `objcopy` (`llvm-nm` and `llvm-objcopy` for MSVC), which `chore build-libs` runs (`stage-cpu-variant` in `libs/libs.chore`); `chore fetch-libs` users need nothing extra.

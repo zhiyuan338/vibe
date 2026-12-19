@@ -1,4 +1,9 @@
 fn main() {
+    println!("cargo:rerun-if-env-changed=VIBE_GGML_IMPORT_DIR");
+    if std::env::var_os("VIBE_GGML_IMPORT_DIR").is_some() {
+        // The shared GGML registry discovers CPU and CUDA plugins at runtime.
+        return;
+    }
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let is_windows_msvc = os == "windows" && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
 
