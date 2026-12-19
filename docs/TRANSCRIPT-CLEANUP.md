@@ -35,8 +35,12 @@ llama-server -m Qwen3-4B-Instruct-2507-Q4_K_M.gguf --alias Qwen3-4B-Instruct-250
 
 In Vibe, choose the OpenAI-compatible connection, set the base URL to `http://127.0.0.1:46917/v1`, enter the same local key and model alias, and set the context to 8192. The desktop app sends requests to that loopback address. Stop the server when you finish.
 
+On Windows with an NVIDIA GPU, use the CUDA build of llama.cpp with its matching runtime and append `--device CUDA0 -ngl all --sleep-idle-seconds 180` to the command. This requests GPU offload for all layers and frees the model after three idle minutes. If the model does not fit alongside Whisper, reduce the number of GPU layers or use the CPU build. For Whisper, see the [Windows CUDA build and smoke test](../server/docs/BUILDING.md#optional-nvidia-cuda-bundle-on-windows-x64). Keep the two servers in separate directories so each loads its own GGML libraries.
+
 ## 中文使用说明
 
 将音频或视频拖进桌面版。转写完成后，点 **本地加标点** 可预览、复制或替换原稿。批量处理时，在 **设置 → 转录** 打开 **保存和导出前自动加标点**。首次使用约需下载 80 MB，之后可离线使用。已安装的 Whisper 模型可以继续使用。
 
 在 **设置 → AI** 配置模型和服务。核对 **AI 清洗** 按钮显示的目标地址后，点击即可发送带编号的文本。录音、文件名和时间戳不会随请求发送。清洗结果与原稿并排显示，点 **替换原稿** 后才会写回项目。已导出的文件需要重新导出。
+
+Windows 上可用 [CUDA 版转写服务](../server/docs/BUILDING.md#optional-nvidia-cuda-bundle-on-windows-x64) 运行 Whisper。千问使用单独目录中的 CUDA 版 llama.cpp，在上面的命令末尾加 `--device CUDA0 -ngl all --sleep-idle-seconds 180`。千问闲置三分钟后释放模型，下次清洗时自动加载。标点模型仍在本机 CPU 上运行。

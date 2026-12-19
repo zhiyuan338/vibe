@@ -5,7 +5,22 @@ fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let root = manifest_dir.parent().and_then(Path::parent).unwrap();
     let include_dir = root.join("libs/include");
-    let lib_dir = root.join("libs/lib");
+    println!("cargo:rerun-if-env-changed=VIBE_GGML_IMPORT_DIR");
+    println!("cargo:rustc-check-cfg=cfg(ggml_dynamic)");
+    let imports = env::var_os("VIBE_GGML_IMPORT_DIR").map(PathBuf::from);
+    let dynamic = imports.is_some();
+    let lib_dir = imports.unwrap_or_else(|| root.join("libs/lib"));
+    if dynamic {
+        assert!(
+            env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+                && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+                && lib_dir.is_absolute(),
+            "VIBE_GGML_IMPORT_DIR requires Windows MSVC and an absolute path"
+        );
+        for lib in ["ggml.lib", "ggml-base.lib"] {
+            assert!(lib_dir.join(lib).is_file(), "missing {lib} in {}", lib_dir.display());
+        }
+    }
     let wrapper = manifest_dir.join("wrapper.h");
 
     for path in [&wrapper, &include_dir, &lib_dir] {
@@ -26,6 +41,9 @@ fn main() {
         .allowlist_var("(GGML|GGUF)_.*")
         .generate_comments(false)
         .derive_default(true);
+    if dynamic {
+        bindings = bindings.blocklist_function("^ggml_backend_load_all$");
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         if let Ok(output) = std::process::Command::new("xcrun").args(["--show-sdk-path"]).output() {
             let sdk = String::from_utf8_lossy(&output.stdout).trim().to_owned();
@@ -42,6 +60,12 @@ fn main() {
 
     println!("cargo:include={}", include_dir.display());
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    if dynamic {
+        println!("cargo:rustc-cfg=ggml_dynamic");
+        println!("cargo:rustc-link-lib=dylib=ggml");
+        println!("cargo:rustc-link-lib=dylib=ggml-base");
+        return;
+    }
     for lib in ["ggml", "ggml-base"] {
         println!("cargo:rustc-link-lib=static={lib}");
     }
@@ -94,6 +118,8 @@ fn link_platform() {
         }
         Ok("windows") => {
             println!("cargo:rustc-link-lib=static=ggml-vulkan");
+            // The static CPU backend queries the processor name via RegOpenKeyExA.
+            println!("cargo:rustc-link-lib=advapi32");
             if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
                 for lib in ["stdc++", "gomp", "winpthread"] {
                     println!("cargo:rustc-link-lib=static={lib}");
