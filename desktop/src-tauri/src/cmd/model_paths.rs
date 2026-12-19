@@ -40,6 +40,11 @@ pub fn resolve_model_destination(folder: &Path, path: &Path) -> Result<PathBuf> 
     if !is_weights {
         bail!("{} is not a .bin or .gguf model file", path.display());
     }
+    resolve_download_destination(folder, path)
+}
+
+/// Callers must first restrict the filename to the allowed model files.
+pub(super) fn resolve_download_destination(folder: &Path, path: &Path) -> Result<PathBuf> {
     let resolved = resolve_in_folder(folder, path)?;
     // The download writes `<name>.part` and renames it over `<name>`; a symlink at either would
     // send the bytes outside the folder.

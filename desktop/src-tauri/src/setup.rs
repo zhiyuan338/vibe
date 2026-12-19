@@ -115,8 +115,9 @@ pub fn setup(app: &App) -> Result<(), Box<dyn std::error::Error>> {
         tracing::debug!("webview version: {}", version);
     }
 
+    // A side-by-side build (including E2E) must leave the installed app's vibe:// handler intact.
     #[cfg(windows)]
-    {
+    if app.config().identifier == "github.com.thewh1teagle.vibe" {
         if let Err(error) = crate::custom_protocol::register() {
             tracing::error!("{:?}", error);
         }

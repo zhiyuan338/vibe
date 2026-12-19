@@ -7,6 +7,8 @@ import { describeAutoExport } from './auto-export'
 import LanguageInput from '~/components/language-input'
 import { Button } from '~/components/ui/button'
 import { Switch } from '~/components/ui/switch'
+import { CONFIG_KEYS } from '~/lib/config-keys'
+import { usePersisted } from '~/lib/config-store'
 import { deleteAllTranscripts, listTranscripts, notifyTranscriptsChanged, TRANSCRIPTS_CHANGED_EVENT } from '~/lib/transcripts-store'
 import { ActionRow, SettingsGroup, SettingsRow, type SettingsViewModel } from './shared'
 
@@ -59,6 +61,7 @@ function DeleteAllProjectsRow({ projectsPath }: { projectsPath: string | null })
 export function TranscriptionSection({ vm, onOpenAutoExport }: { vm: SettingsViewModel; onOpenAutoExport: () => void }) {
 	const projectsPath = vm.preference.projectsPath ?? vm.defaultProjectsPath
 	const autoExport = vm.preference.autoExport
+	const [autoPunctuate, setAutoPunctuate] = usePersisted(CONFIG_KEYS.autoPunctuate, false)
 
 	return (
 		<div className="space-y-6">
@@ -67,6 +70,9 @@ export function TranscriptionSection({ vm, onOpenAutoExport }: { vm: SettingsVie
 				<div className="[&>div]:flex [&>div]:min-h-[52px] [&>div]:items-center [&>div]:justify-between [&>div]:gap-4 [&>div]:space-y-0 [&>div]:px-4 [&>div]:py-2.5 [&_label]:text-sm [&_label]:font-normal [&_button]:h-9 [&_button]:w-52 [&_button]:rounded-lg">
 					<LanguageInput />
 				</div>
+				<SettingsRow label={m.autoPunctuate()} description={m.localPunctuateInfo()}>
+					<Switch aria-label={m.autoPunctuate()} checked={autoPunctuate} onCheckedChange={setAutoPunctuate} />
+				</SettingsRow>
 				<SettingsRow label={m.autoExport()} description={autoExport.enabled ? describeAutoExport(autoExport) : m.autoExportInfo()}>
 					<div className="flex items-center gap-3">
 						<Button variant="outline" size="sm" className="rounded-lg" onClick={onOpenAutoExport}>

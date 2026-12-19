@@ -33,9 +33,14 @@ export function useJobEdits({ jobsRef, commit, patch, serializeProjectOperation 
 			const job = jobsRef.current.find((candidate) => candidate.id === jobId)
 			if (!job || job.segments === segments) return
 			commit(jobsRef.current.map((candidate) => (candidate.id === jobId ? { ...candidate, segments } : candidate)))
-			if (job.savedPath) void updateTranscriptSegments(job.savedPath, segments)
+			if (job.savedPath) {
+				void serializeProjectOperation(jobId, async () => {
+					const path = jobsRef.current.find((candidate) => candidate.id === jobId)?.savedPath ?? job.savedPath
+					if (path && (await updateTranscriptSegments(path, segments))) notifyTranscriptsChanged()
+				})
+			}
 		},
-		[commit, jobsRef],
+		[commit, jobsRef, serializeProjectOperation],
 	)
 
 	const renameJob = useCallback(

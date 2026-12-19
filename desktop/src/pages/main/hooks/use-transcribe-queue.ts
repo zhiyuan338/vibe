@@ -20,6 +20,7 @@ import { validPath } from '~/lib/media'
 import { exportTranscript, sharedFolder, summarizeResults, tauriExportIo, type AutoExportResult } from '~/lib/auto-export'
 import { openPath } from '~/lib/app'
 import { notify } from '~/lib/notify'
+import { punctuate } from '~/lib/punctuation'
 import { autoProjectName } from '~/lib/project-name'
 import { rememberGpuOutOfMemory, runsOnCpuHere } from '~/lib/gpu-memory'
 import { reportEngineMissing } from '~/lib/engine'
@@ -95,6 +96,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 	const [isAborting, setIsAborting] = useState(false)
 	const abortCurrentRef = useRef(false)
 	const abortAllRef = useRef(false)
+	const punctuationRef = useRef<AbortController | null>(null)
 	const projectOperationsRef = useRef(new Map<string, Promise<unknown>>())
 	const [pause, setPauseState] = useState<QueuePause | null>(null)
 	const pauseRef = useRef<QueuePause | null>(null)
@@ -176,7 +178,6 @@ export function useTranscribeQueue(): TranscribeQueue {
 
 	const [batch, setBatch] = useState<BatchProgress | null>(null)
 	const [batchSummary, setBatchSummary] = useState<BatchSummary | null>(null)
-	const runResultsRef = useRef<Map<string, AutoExportResult>>(new Map())
 
 	/**
 	 * Write a finished transcript in the auto-export formats. Never throws and never touches
@@ -202,7 +203,6 @@ export function useTranscribeQueue(): TranscribeQueue {
 				{ skipped: (names) => m.autoExportSkipped({ names }), fallback: m.autoExportFallback() },
 			)
 			patch(job.id, { exported: result })
-			runResultsRef.current.set(job.id, result)
 			return result
 		},
 		[patch],
@@ -239,6 +239,9 @@ export function useTranscribeQueue(): TranscribeQueue {
 					)
 
 					patch(job.id, { savedPath: final.recordPath, path: final.mediaPath })
+					// A large video may still be copying when the user applies a cleanup.
+					const latest = jobsRef.current.find((candidate) => candidate.id === job.id)?.segments
+					if (latest && latest !== segments) await updateTranscriptSegments(final.recordPath, latest)
 					notifyTranscriptsChanged()
 				})
 			})
@@ -260,7 +263,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 		const runIds = new Set(jobsRef.current.filter((job) => job.status === 'queued').map((job) => job.id))
 		let runDone = 0
 		let runSeconds = 0
-		runResultsRef.current = new Map()
+		const exports: Promise<AutoExportResult | null>[] = []
 		if (runTotal > 1) {
 			setBatchSummary(null)
 			setBatch({ total: runTotal, done: 0, startedAt: runStartedAt, secondsPerFile: null })
@@ -331,15 +334,38 @@ export function useTranscribeQueue(): TranscribeQueue {
 				const startedAt = performance.now()
 				trackTranscribeStarted('main', next.path)
 				try {
+					const { modelOptions, modelMetadata } = preferenceRef.current
 					const result = await invoke<Transcript>('transcribe', {
 						// The job id names this transcription for `abort_transcribe` and `transcribe_restart`.
 						transcriptionId: next.id,
 						options: {
 							path: next.path,
-							...withoutUnsupportedOptions(preferenceRef.current.modelOptions, preferenceRef.current.modelMetadata?.capabilities),
+							...withoutUnsupportedOptions(modelOptions, modelMetadata?.capabilities),
 							...shared,
 						},
 					})
+					const supported = ['zh', 'en', 'auto', 'yue'].includes(modelOptions.lang)
+					if (
+						supported &&
+						result.segments.length &&
+						!abortCurrentRef.current &&
+						!abortAllRef.current &&
+						readConfig(CONFIG_KEYS.autoPunctuate, false)
+					) {
+						const controller = new AbortController()
+						punctuationRef.current = controller
+						const notice = toast.loading(m.punctuating())
+						try {
+							const segments = await punctuate(result.segments, controller.signal)
+							if (!controller.signal.aborted) result.segments = segments
+						} catch (error) {
+							// A model/network failure must never lose a successful transcription.
+							if (!controller.signal.aborted) toast.warning(m.punctuationFailed(), { description: downloadErrorMessage(error) })
+						} finally {
+							toast.dismiss(notice)
+							punctuationRef.current = null
+						}
+					}
 					const seconds = Math.round((performance.now() - startedAt) / 1000)
 					patch(next.id, { status: 'done', progress: 100, segments: result.segments, seconds })
 					completedAny = true
@@ -356,7 +382,10 @@ export function useTranscribeQueue(): TranscribeQueue {
 					} else {
 						persist(next, result.segments)
 					}
-					if (!abortCurrentRef.current && !abortAllRef.current) void autoExportJob(next, result.segments)
+					if (!abortCurrentRef.current && !abortAllRef.current) {
+						const writing = autoExportJob(next, result.segments)
+						if (runIds.has(next.id)) exports.push(writing)
+					}
 					// An abort resolves as a success carrying the partial segments, so only these flags tell them apart.
 					if (abortCurrentRef.current || abortAllRef.current) {
 						trackTranscribeCancelled('main', next.path)
@@ -438,8 +467,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 			const paused = pauseRef.current !== null
 			if (completedAny && runTotal > 1 && !paused) {
 				// Export results may still be landing; wait for the ones this run started.
-				await new Promise((resolve) => setTimeout(resolve, 50))
-				const results = [...runIds].map((id) => runResultsRef.current.get(id)).filter((r): r is AutoExportResult => Boolean(r))
+				const results = (await Promise.all(exports)).filter((r): r is AutoExportResult => Boolean(r))
 				const counts = summarizeResults(results)
 				const summary: BatchSummary = {
 					total: runTotal,
@@ -584,6 +612,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 		if (!activeIdRef.current) return
 		abortCurrentRef.current = true
 		setIsAborting(true)
+		punctuationRef.current?.abort()
 		emit('abort_transcribe', activeIdRef.current)
 	}, [])
 
@@ -594,6 +623,7 @@ export function useTranscribeQueue(): TranscribeQueue {
 			abortAllRef.current = true
 			abortCurrentRef.current = true
 			setIsAborting(true)
+			punctuationRef.current?.abort()
 			if (activeIdRef.current) emit('abort_transcribe', activeIdRef.current)
 		}
 		commit(jobsRef.current.map((job) => (job.status === 'queued' ? { ...job, status: 'cancelled' } : job)))

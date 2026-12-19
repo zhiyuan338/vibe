@@ -44,6 +44,7 @@ export const CONFIG_KEYS = {
 	recentLanguages: 'transcription.recentLanguages',
 	diarizeEnabled: 'transcription.recognizeSpeakers',
 	stableTimestampsEnabled: 'transcription.stableTimestamps',
+	autoPunctuate: 'transcription.autoPunctuate',
 	soundOnFinish: 'transcription.soundOnFinish',
 	focusOnFinish: 'transcription.focusOnFinish',
 	saveTranscripts: 'transcription.saveTranscripts',

@@ -6,9 +6,15 @@ const MAX_OUTPUT_TOKENS = 8_192
 const SAFETY_TOKENS = 1_024
 const BYTES_PER_TOKEN = 4
 
+interface AskOptions {
+	signal?: AbortSignal
+	/** Reject incomplete output even when it happens to parse as a valid answer. */
+	requireComplete?: boolean
+}
+
 export interface AiClient {
 	/** The whole answer at once. */
-	ask(prompt: string): Promise<string>
+	ask(prompt: string, options?: AskOptions): Promise<string>
 	/** The answer as it arrives; resolves with the whole text. */
 	stream(prompt: string, onToken: (text: string) => void): Promise<string>
 }
@@ -122,14 +128,17 @@ class Ollama implements AiClient {
 		// Ollama checks Origin; the plugin's unsafe-headers feature lets us set it.
 		return { 'Content-Type': 'application/json', Origin: 'http://127.0.0.1' }
 	}
-	async ask(prompt: string) {
+	async ask(prompt: string, options?: AskOptions) {
 		const response = await fetch(`${this.connection.ollamaBaseUrl.replace(/\/+$/, '')}/api/generate`, {
 			method: 'POST',
 			headers: this.headers(),
 			body: this.body(prompt, false),
+			signal: options?.signal,
 		})
 		if (!response.ok) throw await failure('Ollama', response)
-		return (await response.json())?.response ?? ''
+		const answer = await response.json()
+		if (options?.requireComplete && (answer?.done === false || answer?.done_reason === 'length')) throw new Error('Ollama returned an incomplete answer.')
+		return answer?.response ?? ''
 	}
 	async stream(prompt: string, onToken: (text: string) => void) {
 		const response = await fetch(`${this.connection.ollamaBaseUrl.replace(/\/+$/, '')}/api/generate`, {
@@ -176,10 +185,12 @@ class OpenAICompatible implements AiClient {
 			messages: [{ role: 'user', content: prompt }],
 		})
 	}
-	async ask(prompt: string) {
-		const response = await fetch(this.url(), { method: 'POST', headers: this.headers(), body: this.body(prompt, false) })
+	async ask(prompt: string, options?: AskOptions) {
+		const response = await fetch(this.url(), { method: 'POST', headers: this.headers(), body: this.body(prompt, false), signal: options?.signal })
 		if (!response.ok) throw await failure('OpenAI', response)
-		return (await response.json()).choices?.[0]?.message?.content ?? ''
+		const choice = (await response.json()).choices?.[0]
+		if (options?.requireComplete && choice?.finish_reason && choice.finish_reason !== 'stop') throw new Error('OpenAI returned an incomplete answer.')
+		return choice?.message?.content ?? ''
 	}
 	async stream(prompt: string, onToken: (text: string) => void) {
 		const response = await fetch(this.url(), { method: 'POST', headers: this.headers(), body: this.body(prompt, true) })
@@ -216,10 +227,17 @@ class Claude implements AiClient {
 			messages: [{ role: 'user', content: prompt }],
 		})
 	}
-	async ask(prompt: string) {
-		const response = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: this.headers(), body: this.body(prompt, false) })
+	async ask(prompt: string, options?: AskOptions) {
+		const response = await fetch('https://api.anthropic.com/v1/messages', {
+			method: 'POST',
+			headers: this.headers(),
+			body: this.body(prompt, false),
+			signal: options?.signal,
+		})
 		if (!response.ok) throw await failure('Claude', response)
-		return (await response.json()).content?.[0]?.text ?? ''
+		const answer = await response.json()
+		if (options?.requireComplete && answer.stop_reason && answer.stop_reason !== 'end_turn') throw new Error('Claude returned an incomplete answer.')
+		return answer.content?.[0]?.text ?? ''
 	}
 	async stream(prompt: string, onToken: (text: string) => void) {
 		const response = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: this.headers(), body: this.body(prompt, true) })
