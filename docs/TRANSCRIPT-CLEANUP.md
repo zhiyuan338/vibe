@@ -25,6 +25,16 @@ To prepare an offline machine, copy the following files from that revision to Vi
 
 Long transcripts are sent in batches. Cancellation, missing lines, reordered IDs and invalid responses leave the original intact. A valid response can still contain mistakes. Check names, dates and amounts before applying it.
 
+### Local Qwen example
+
+The desktop cleanup action also works with [Qwen3-4B-Instruct-2507 Q4_K_M](https://huggingface.co/unsloth/Qwen3-4B-Instruct-2507-GGUF) served by [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13494). With the model and a private file containing your local API key in the current directory, start the server using this command.
+
+```sh
+llama-server -m Qwen3-4B-Instruct-2507-Q4_K_M.gguf --alias Qwen3-4B-Instruct-2507 --host 127.0.0.1 --port 46917 --api-key-file local.key --no-webui --no-slots --temp 0.1 -c 8192 -np 1
+```
+
+In Vibe, choose the OpenAI-compatible connection, set the base URL to `http://127.0.0.1:46917/v1`, enter the same local key and model alias, and set the context to 8192. The desktop app sends requests to that loopback address. Stop the server when you finish.
+
 ## 中文使用说明
 
 将音频或视频拖进桌面版。转写完成后，点 **本地加标点** 可预览、复制或替换原稿。批量处理时，在 **设置 → 转录** 打开 **保存和导出前自动加标点**。首次使用约需下载 80 MB，之后可离线使用。已安装的 Whisper 模型可以继续使用。

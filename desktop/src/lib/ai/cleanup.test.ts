@@ -22,6 +22,13 @@ function payload(body: string): string {
 }
 
 describe('cleanSegments', () => {
+	it('recovers dropped punctuation after removing fillers, including quoted speech', async () => {
+		const source = [' 嗯，大家好， ', '你有空吗？', '我觉得，呃，我觉得不会。', '“可以吗？”', 'Oh, hi!', 'Go on…']
+		fetchMock.mockResolvedValueOnce(reply('[[0,"大家好"],[1,"你有空吗"],[2,"我觉得不会"],[3,"“可以吗”"],[4,"Hi."],[5,"Go on"]]'))
+		const result = await cleanSegments(source.map(line), connection)
+		expect(result.map((segment) => segment.text)).toEqual([' 大家好， ', '你有空吗？', '我觉得不会。', '“可以吗？”', 'Hi.', 'Go on…'])
+	})
+
 	it('only sends numbered text, preserves timing and speakers, and invalidates stale word timings', async () => {
 		const original = [line(' 早安今天是12月19日 '), line('  '), line('Hello!')]
 		fetchMock.mockResolvedValueOnce(reply('```json\n[[0,"早安，今天是12月19日。"], [2,"Hello!"]]\n```'))
